@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import "./index.css";
 
-type FrontDeskPage = "overview" | "room-types" | "rooms" | "guests";
+type FrontDeskPage =
+  | "overview"
+  | "reservations"
+  | "room-types"
+  | "rooms"
+  | "guests"
+  | "in-house";
 
 type MenuItem = {
   label: string;
@@ -826,19 +832,1156 @@ function FrontDesk({
       >
         Guests
       </button>
+
+      <button
+        type="button"
+        onClick={() => setPage("reservations")}
+        className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+          page === "reservations"
+            ? "bg-slate-900 text-white"
+            : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+        }`}
+      >
+        Reservations
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setPage("in-house")}
+        className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+          page === "in-house"
+            ? "bg-slate-900 text-white"
+            : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+        }`}
+      >
+        In-House Guests
+      </button>
+</div>
+
+  {page === "overview" ? (
+    <FrontDeskOverview
+      onRoomTypes={() => setPage("room-types")}
+      onRooms={() => setPage("rooms")}
+    />
+  ) : page === "reservations" ? (
+    <Reservations />
+  ) : page === "room-types" ? (
+    <RoomTypes />
+  ) : page === "rooms" ? (
+    <Rooms />
+  ) : page === "guests" ? (
+    <Guests />
+  ) : (
+    <InHouseGuests />
+  )}
+</div>
+  );
+}
+
+function Reservations() {
+  const [reservations, setReservations] = useState<Reservation[]>([]);
+  const [guests, setGuests] = useState<Guest[]>([]);
+  const [rooms, setRooms] = useState<Room[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] =
+    useState<"ALL" | ReservationStatus>("ALL");
+
+  const [showForm, setShowForm] = useState(false);
+  const [editingReservation, setEditingReservation] =
+    useState<Reservation | null>(null);
+
+  const [form, setForm] = useState<ReservationFormData>({
+    guestId: "",
+    roomId: "",
+    checkInDate: "",
+    checkOutDate: "",
+    adults: 1,
+    children: 0,
+    status: "PENDING",
+    notes: "",
+  });
+
+  async function loadData() {
+    try {
+      setLoading(true);
+      setError("");
+
+      const [
+        reservationData,
+        guestData,
+        roomData,
+      ] = await Promise.all([
+        window.opada.reservations.list(),
+        window.opada.guests.list(),
+        window.opada.rooms.list(),
+      ]);
+
+      setReservations(reservationData);
+      setGuests(guestData);
+      setRooms(roomData);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load reservation information."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  function resetForm() {
+    setForm({
+      guestId: "",
+      roomId: "",
+      checkInDate: "",
+      checkOutDate: "",
+      adults: 1,
+      children: 0,
+      status: "PENDING",
+      notes: "",
+    });
+
+    setEditingReservation(null);
+    setShowForm(false);
+  }
+
+  function startCreate() {
+    setEditingReservation(null);
+
+    setForm({
+      guestId: "",
+      roomId: "",
+      checkInDate: "",
+      checkOutDate: "",
+      adults: 1,
+      children: 0,
+      status: "PENDING",
+      notes: "",
+    });
+
+    setError("");
+    setShowForm(true);
+  }
+
+  function startEdit(reservation: Reservation) {
+    setEditingReservation(reservation);
+
+    setForm({
+      guestId: reservation.guest.id,
+      roomId: reservation.room?.id ?? "",
+      checkInDate:
+        reservation.checkInDate.substring(0, 10),
+      checkOutDate:
+        reservation.checkOutDate.substring(0, 10),
+      adults: reservation.adults,
+      children: reservation.children,
+      status: reservation.status,
+      notes: reservation.notes ?? "",
+    });
+
+    setError("");
+    setShowForm(true);
+  }
+
+  async function handleSubmit(
+    event: React.FormEvent
+  ) {
+    event.preventDefault();
+
+    try {
+      setSaving(true);
+      setError("");
+
+      if (!form.guestId) {
+        throw new Error("Please select a guest.");
+      }
+
+      if (!form.checkInDate) {
+        throw new Error(
+          "Please select a check-in date."
+        );
+      }
+
+      if (!form.checkOutDate) {
+        throw new Error(
+          "Please select a check-out date."
+        );
+      }
+
+      if (
+        new Date(form.checkOutDate) <=
+        new Date(form.checkInDate)
+      ) {
+        throw new Error(
+          "Check-out date must be after check-in date."
+        );
+      }
+
+      if (editingReservation) {
+        await window.opada.reservations.update({
+          id: editingReservation.id,
+          ...form,
+          roomId: form.roomId || undefined,
+        });
+      } else {
+        await window.opada.reservations.create({
+          ...form,
+          roomId: form.roomId || undefined,
+        });
+      }
+
+      await loadData();
+      resetForm();
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Unable to save reservation."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCancel(
+    reservation: Reservation
+  ) {
+    const guestName =
+      `${reservation.guest.firstName} ${reservation.guest.lastName}`;
+
+    const confirmed = window.confirm(
+      `Cancel reservation ${reservation.confirmationNo} for ${guestName}?`
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      setError("");
+
+      await window.opada.reservations.cancel(
+        reservation.id
+      );
+
+      await loadData();
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Unable to cancel reservation."
+      );
+    }
+  }
+
+  const filteredReservations =
+    reservations.filter((reservation) => {
+      const guestName =
+        `${reservation.guest.firstName} ${reservation.guest.lastName}`;
+
+      const searchText = search.toLowerCase();
+
+      const matchesSearch =
+        !search ||
+        guestName
+          .toLowerCase()
+          .includes(searchText) ||
+        reservation.confirmationNo
+          .toLowerCase()
+          .includes(searchText) ||
+        reservation.guest.phone
+          ?.toLowerCase()
+          .includes(searchText) ||
+        reservation.room?.number
+          .toLowerCase()
+          .includes(searchText);
+
+      const matchesStatus =
+        statusFilter === "ALL" ||
+        reservation.status === statusFilter;
+
+      return matchesSearch && matchesStatus;
+    });
+
+  const statusClasses: Record<
+    ReservationStatus,
+    string
+  > = {
+    PENDING:
+      "bg-yellow-50 text-yellow-700 border-yellow-200",
+    CONFIRMED:
+      "bg-blue-50 text-blue-700 border-blue-200",
+    CHECKED_IN:
+      "bg-green-50 text-green-700 border-green-200",
+    CHECKED_OUT:
+      "bg-gray-100 text-gray-700 border-gray-200",
+    CANCELLED:
+      "bg-red-50 text-red-700 border-red-200",
+    NO_SHOW:
+      "bg-orange-50 text-orange-700 border-orange-200",
+  };
+
+  return (
+    <div>
+      {error && (
+        <div className="mb-6 flex items-start justify-between rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{error}</span>
+
+          <button
+            type="button"
+            onClick={() => setError("")}
+            className="ml-4 font-semibold hover:text-red-900"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h2 className="text-2xl font-bold text-gray-900">
+            Reservations
+          </h2>
+
+          <p className="mt-1 text-sm text-gray-500">
+            Manage guest reservations and room bookings.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={startCreate}
+          className="rounded-lg bg-gray-900 px-5 py-3 text-sm font-semibold text-white transition hover:bg-gray-800"
+        >
+          + New Reservation
+        </button>
       </div>
 
-      {page === "overview" ? (
-        <FrontDeskOverview
-          onRoomTypes={() => setPage("room-types")}
-          onRooms={() => setPage("rooms")}
-        />
-      ) : page === "room-types" ? (
-        <RoomTypes />
-      ) : page === "rooms" ? (
-        <Rooms />
+      {!showForm ? (
+        <>
+          <div className="mb-5 grid gap-4 md:grid-cols-3">
+            <div className="rounded-xl border border-gray-200 bg-white p-5">
+              <p className="text-sm text-gray-500">
+                Total Reservations
+              </p>
+
+              <p className="mt-2 text-3xl font-bold text-gray-900">
+                {loading ? "..." : reservations.length}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-gray-200 bg-white p-5">
+              <p className="text-sm text-gray-500">
+                Confirmed
+              </p>
+
+              <p className="mt-2 text-3xl font-bold text-blue-600">
+                {loading
+                  ? "..."
+                  : reservations.filter(
+                      (item) =>
+                        item.status === "CONFIRMED"
+                    ).length}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-gray-200 bg-white p-5">
+              <p className="text-sm text-gray-500">
+                Pending
+              </p>
+
+              <p className="mt-2 text-3xl font-bold text-yellow-600">
+                {loading
+                  ? "..."
+                  : reservations.filter(
+                      (item) =>
+                        item.status === "PENDING"
+                    ).length}
+              </p>
+            </div>
+          </div>
+
+          <div className="mb-5 flex flex-col gap-3 md:flex-row">
+            <input
+              type="text"
+              placeholder="Search confirmation, guest, phone or room..."
+              value={search}
+              onChange={(event) =>
+                setSearch(event.target.value)
+              }
+              className="flex-1 rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm outline-none focus:border-gray-900"
+            />
+
+            <select
+              value={statusFilter}
+              onChange={(event) =>
+                setStatusFilter(
+                  event.target.value as
+                    | "ALL"
+                    | ReservationStatus
+                )
+              }
+              className="rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm outline-none focus:border-gray-900"
+            >
+              <option value="ALL">
+                All Statuses
+              </option>
+              <option value="PENDING">Pending</option>
+              <option value="CONFIRMED">
+                Confirmed
+              </option>
+              <option value="CHECKED_IN">
+                Checked In
+              </option>
+              <option value="CHECKED_OUT">
+                Checked Out
+              </option>
+              <option value="CANCELLED">
+                Cancelled
+              </option>
+              <option value="NO_SHOW">
+                No Show
+              </option>
+            </select>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[1000px]">
+                <thead className="border-b border-gray-200 bg-gray-50">
+                  <tr>
+                    <th className="px-5 py-4 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      Confirmation
+                    </th>
+
+                    <th className="px-5 py-4 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      Guest
+                    </th>
+
+                    <th className="px-5 py-4 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      Room
+                    </th>
+
+                    <th className="px-5 py-4 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      Stay Dates
+                    </th>
+
+                    <th className="px-5 py-4 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      Guests
+                    </th>
+
+                    <th className="px-5 py-4 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      Status
+                    </th>
+
+                    <th className="px-5 py-4 text-right text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-gray-100">
+                  {loading ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-5 py-12 text-center text-sm text-gray-500"
+                      >
+                        Loading reservations...
+                      </td>
+                    </tr>
+                  ) : filteredReservations.length ===
+                    0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-5 py-12 text-center"
+                      >
+                        <p className="text-sm font-medium text-gray-900">
+                          No reservations found
+                        </p>
+
+                        <p className="mt-1 text-sm text-gray-500">
+                          Create your first reservation
+                          to get started.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredReservations.map(
+                      (reservation) => (
+                        <tr
+                          key={reservation.id}
+                          className="hover:bg-gray-50"
+                        >
+                          <td className="px-5 py-4">
+                            <span className="font-semibold text-gray-900">
+                              {
+                                reservation.confirmationNo
+                              }
+                            </span>
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <p className="font-medium text-gray-900">
+                              {
+                                reservation.guest
+                                  .firstName
+                              }{" "}
+                              {
+                                reservation.guest
+                                  .lastName
+                              }
+                            </p>
+
+                            <p className="mt-1 text-xs text-gray-500">
+                              {
+                                reservation.guest
+                                  .phone
+                              }
+                            </p>
+                          </td>
+
+                          <td className="px-5 py-4">
+                            {reservation.room ? (
+                              <>
+                                <p className="font-medium text-gray-900">
+                                  Room{" "}
+                                  {
+                                    reservation.room
+                                      .number
+                                  }
+                                </p>
+
+                                <p className="mt-1 text-xs text-gray-500">
+                                  {
+                                    reservation.room
+                                      .roomType?.name
+                                  }
+                                </p>
+                              </>
+                            ) : (
+                              <span className="text-sm text-gray-400">
+                                Unassigned
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <p className="text-sm text-gray-900">
+                              {new Date(
+                                reservation.checkInDate
+                              ).toLocaleDateString()}
+                            </p>
+
+                            <p className="mt-1 text-xs text-gray-500">
+                              to{" "}
+                              {new Date(
+                                reservation.checkOutDate
+                              ).toLocaleDateString()}
+                            </p>
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <span className="text-sm text-gray-700">
+                              {reservation.adults} adult
+                              {reservation.adults !==
+                              1
+                                ? "s"
+                                : ""}
+                              {reservation.children >
+                              0
+                                ? `, ${reservation.children} child${
+                                    reservation.children !==
+                                    1
+                                      ? "ren"
+                                      : ""
+                                  }`
+                                : ""}
+                            </span>
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <span
+                              className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${
+                                statusClasses[
+                                  reservation.status
+                                ]
+                              }`}
+                            >
+                              {reservation.status
+                                .replaceAll(
+                                  "_",
+                                  " "
+                                )}
+                            </span>
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <div className="flex justify-end gap-2">
+                              {reservation.status !==
+                                "CHECKED_IN" &&
+                                reservation.status !==
+                                  "CHECKED_OUT" &&
+                                reservation.status !==
+                                  "CANCELLED" && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        startEdit(
+                                          reservation
+                                        )
+                                      }
+                                      className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                                    >
+                                      Edit
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleCancel(
+                                          reservation
+                                        )
+                                      }
+                                      className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                                    >
+                                      Cancel
+                                    </button>
+
+  {reservation.status === "CONFIRMED" && (
+  <button
+    type="button"
+    onClick={async () => {
+      try {
+        await window.opada.reservations.checkIn(
+          reservation.id
+        );
+
+        await loadData();
+      } catch (error) {
+        alert(
+          error instanceof Error
+            ? error.message
+            : "Unable to check in guest."
+        );
+      }
+    }}
+    className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-emerald-700"
+  >
+    Check In
+  </button>
+)}
+                                  </>
+                                )}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    )
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       ) : (
-        <Guests />
+        <div className="rounded-xl border border-gray-200 bg-white">
+          <div className="border-b border-gray-200 px-6 py-5">
+            <h3 className="text-lg font-semibold text-gray-900">
+              {editingReservation
+                ? "Edit Reservation"
+                : "New Reservation"}
+            </h3>
+
+            <p className="mt-1 text-sm text-gray-500">
+              Enter the guest and reservation details.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleSubmit}
+            className="space-y-6 p-6"
+          >
+            <div className="grid gap-5 md:grid-cols-2">
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Guest *
+                </label>
+
+                <select
+                  required
+                  value={form.guestId}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      guestId: event.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm outline-none focus:border-gray-900"
+                >
+                  <option value="">
+                    Select guest
+                  </option>
+
+                  {guests.map((guest) => (
+                    <option
+                      key={guest.id}
+                      value={guest.id}
+                    >
+                      {guest.firstName}{" "}
+                      {guest.lastName}
+                      {guest.phone
+                        ? ` — ${guest.phone}`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+
+                {guests.length === 0 && (
+                  <p className="mt-2 text-xs text-red-600">
+                    No guests are available. Create a
+                    guest first.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Room
+                </label>
+
+                <select
+                  value={form.roomId ?? ""}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      roomId: event.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm outline-none focus:border-gray-900"
+                >
+                  <option value="">
+                    No room assigned
+                  </option>
+
+                  {rooms.map((room) => (
+                    <option
+                      key={room.id}
+                      value={room.id}
+                    >
+                      Room {room.number} —{" "}
+                      {room.roomType.name}
+                    </option>
+                  ))}
+                </select>
+
+                <p className="mt-2 text-xs text-gray-500">
+                  The system will check for double
+                  bookings when you save.
+                </p>
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Check-in Date *
+                </label>
+
+                <input
+                  type="date"
+                  required
+                  value={form.checkInDate}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      checkInDate:
+                        event.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-gray-300 px-4 py-3 text-sm outline-none focus:border-gray-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Check-out Date *
+                </label>
+
+                <input
+                  type="date"
+                  required
+                  value={form.checkOutDate}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      checkOutDate:
+                        event.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-gray-300 px-4 py-3 text-sm outline-none focus:border-gray-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Adults *
+                </label>
+
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={form.adults}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      adults: Number(
+                        event.target.value
+                      ),
+                    })
+                  }
+                  className="w-full rounded-lg border border-gray-300 px-4 py-3 text-sm outline-none focus:border-gray-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Children
+                </label>
+
+                <input
+                  type="number"
+                  min="0"
+                  value={form.children}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      children: Number(
+                        event.target.value
+                      ),
+                    })
+                  }
+                  className="w-full rounded-lg border border-gray-300 px-4 py-3 text-sm outline-none focus:border-gray-900"
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-700">
+                  Status
+                </label>
+
+                <select
+                  value={form.status}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      status:
+                        event.target
+                          .value as ReservationStatus,
+                    })
+                  }
+                  className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm outline-none focus:border-gray-900"
+                >
+                  <option value="PENDING">
+                    Pending
+                  </option>
+
+                  <option value="CONFIRMED">
+                    Confirmed
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700">
+                Notes
+              </label>
+
+              <textarea
+                rows={4}
+                value={form.notes}
+                onChange={(event) =>
+                  setForm({
+                    ...form,
+                    notes: event.target.value,
+                  })
+                }
+                placeholder="Special requests or reservation notes..."
+                className="w-full resize-none rounded-lg border border-gray-300 px-4 py-3 text-sm outline-none focus:border-gray-900"
+              />
+            </div>
+
+            <div className="flex justify-end gap-3 border-t border-gray-200 pt-5">
+              <button
+                type="button"
+                onClick={resetForm}
+                className="rounded-lg border border-gray-300 px-5 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-lg bg-gray-900 px-5 py-3 text-sm font-semibold text-white hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving
+                  ? "Saving..."
+                  : editingReservation
+                    ? "Update Reservation"
+                    : "Create Reservation"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InHouseGuests() {
+  const [stays, setStays] = useState<Stay[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function loadStays() {
+    try {
+      setLoading(true);
+      setError("");
+
+      const data = await window.opada.stays.list();
+
+      setStays(data);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load in-house guests."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadStays();
+  }, []);
+
+  function formatDate(value: string) {
+    return new Date(value).toLocaleDateString("en-NG", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+  }
+
+  function formatTime(value: string) {
+    return new Date(value).toLocaleTimeString("en-NG", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  if (loading) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
+        <p className="text-sm text-slate-500">
+          Loading in-house guests...
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h2 className="text-2xl font-semibold text-slate-900">
+            In-House Guests
+          </h2>
+
+          <p className="mt-1 text-sm text-slate-500">
+            Guests currently staying at the hotel.
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+            Active Stays
+          </p>
+
+          <p className="mt-1 text-2xl font-semibold text-slate-900">
+            {stays.length}
+          </p>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      {stays.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
+          <h3 className="text-lg font-semibold text-slate-900">
+            No in-house guests
+          </h3>
+
+          <p className="mt-2 text-sm text-slate-500">
+            There are currently no active guest stays.
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200">
+              <thead className="bg-slate-50">
+                <tr>
+                  <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Guest
+                  </th>
+
+                  <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Room
+                  </th>
+
+                  <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Check-in
+                  </th>
+
+                  <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Expected Checkout
+                  </th>
+
+                  <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Guests
+                  </th>
+
+                  <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Status
+                  </th>
+
+                  <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Action
+                </th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-200">
+                {stays.map((stay) => (
+                  <tr
+                    key={stay.id}
+                    className="transition hover:bg-slate-50"
+                  >
+                    <td className="px-6 py-4">
+                      <div>
+                        <p className="font-medium text-slate-900">
+                          {stay.guest.firstName}{" "}
+                          {stay.guest.lastName}
+                        </p>
+
+                        {stay.guest.phone && (
+                          <p className="mt-1 text-xs text-slate-500">
+                            {stay.guest.phone}
+                          </p>
+                        )}
+                      </div>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <p className="font-medium text-slate-900">
+                        Room {stay.room.number}
+                      </p>
+
+                      <p className="mt-1 text-xs text-slate-500">
+                        {stay.room.roomType.name}
+                      </p>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <p className="text-sm text-slate-700">
+                        {formatDate(stay.checkInAt)}
+                      </p>
+
+                      <p className="mt-1 text-xs text-slate-500">
+                        {formatTime(stay.checkInAt)}
+                      </p>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <p className="text-sm text-slate-700">
+                        {formatDate(stay.expectedOutAt)}
+                      </p>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <p className="text-sm text-slate-700">
+                        {stay.adults} Adult
+                        {stay.adults !== 1 ? "s" : ""}
+                      </p>
+
+                      {stay.children > 0 && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          {stay.children} Child
+                          {stay.children !== 1 ? "ren" : ""}
+                        </p>
+                      )}
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                        Active
+                      </span>
+                    </td>
+
+                    <td className="px-6 py-4">
+  <button
+    type="button"
+    onClick={async () => {
+      const confirmed = window.confirm(
+        `Check out ${stay.guest.firstName} ${stay.guest.lastName} from Room ${stay.room.number}?`
+      );
+
+      if (!confirmed) {
+        return;
+      }
+
+      try {
+        await window.opada.stays.checkOut(stay.id);
+
+        await loadStays();
+      } catch (error) {
+        alert(
+          error instanceof Error
+            ? error.message
+            : "Unable to check out guest."
+        );
+      }
+    }}
+    className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white transition hover:bg-slate-800"
+  >
+    Check Out
+  </button>
+</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </div>
   );

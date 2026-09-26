@@ -54,4 +54,23 @@ contextBridge.exposeInMainWorld("opada", {
     delete: (id) =>
       ipcRenderer.invoke("guest:delete", id),
   },
+
+reservations: {
+  list: () =>
+    ipcRenderer.invoke("reservation:list"),
+  create: (data) =>
+    ipcRenderer.invoke("reservation:create", data),
+  update: (data) =>
+    ipcRenderer.invoke("reservation:update", data),
+  cancel: (id) =>
+    ipcRenderer.invoke("reservation:cancel", id),
+  checkIn: (id) =>
+    ipcRenderer.invoke("reservation:check-in", { id }),
+},
+
+stays: {
+  list: () => ipcRenderer.invoke("stay:list"),
+  checkOut: (id) =>
+    ipcRenderer.invoke("stay:check-out", { id }),
+},
 });
