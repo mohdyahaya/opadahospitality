@@ -1,0 +1,15 @@
+{
+  "name": "opada-hospitality",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Opada Hospitality - Hotel and Restaurant Management System",
+  "author": "Opada Technology",
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev": "pnpm --filter @opada/desktop dev",
+    "build": "pnpm --filter @opada/desktop build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint"
+  }
+}
